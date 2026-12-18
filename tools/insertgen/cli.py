@@ -53,7 +53,7 @@ def build(game_dir: Path,
     bit_warnings: list[str] = []
     if render:
         for p in layout.placements:
-            bit_warnings += rnd.tray(scad, p.tray.id, out)
+            bit_warnings += rnd.tray(scad, p.tray.id, out, lid=bool(p.tray.lid))
         asm = out / "assembly.scad"
         asm.write_text(render_assembly(game, layout, out, asm))
         rnd.assembly(asm, out)
@@ -76,7 +76,7 @@ def build(game_dir: Path,
         fit = out / "fit"
         fit.mkdir(exist_ok=True)
         fit_scad = fit / "fit_test.scad"
-        fit_scad.write_text(render_scad(game, rules, layout, fit_scad))
+        fit_scad.write_text(render_scad(game, rules, layout, fit_scad, lids=False))
         for p in layout.placements:
             for w in rnd.tray(fit_scad, p.tray.id, fit, views=False):
                 typer.echo(f"BIT (fit test): {w}")

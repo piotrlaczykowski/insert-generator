@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 
 from .model import Game, Printer, Rules
-from .sizing import TrayPlan, plan_trays, usable_height
+from .sizing import TrayPlan, Well, plan_trays, usable_height
 
 
 @dataclass
@@ -25,6 +25,17 @@ class Placement:
 
 
 @dataclass
+class Reserved:
+    """A loose object: floor space the trays leave free (box frame, packable-area origin)."""
+    id: str
+    x: float
+    y: float
+    w: float
+    d: float
+    h: float
+
+
+@dataclass
 class Layout:
     area: tuple[float, float]      # packable X/Y (box interior minus margin)
     offset: float                  # margin per side
@@ -33,6 +44,7 @@ class Layout:
     fill: float                    # tray footprints before stretching / packable area, per layer avg
     free: list[tuple[float, float, float, float, int]] = field(default_factory=list)   # x, y, w, d, layer
     warnings: list[str] = field(default_factory=list)
+    reserved: list[Reserved] = field(default_factory=list)
 
 
 def _shelf_pack(trays: list[TrayPlan], W: float, D: float, tall_shelves: bool):
@@ -98,11 +110,53 @@ def _stretch(placed: list[Placement], shelves, W: float, D: float):
         y += h + extra_y
 
 
+def _reserve(game: Game, rules: Rules, W: float, D: float, U: float) -> list[Reserved]:
+    """Loose objects get full-width strips at the far Y end, one per piece, longest side along X if it fits."""
+    out, y = [], D
+    c2 = 2 * rules.clearance
+    for c in (c for c in game.components if c.loose):
+        x, d, z = c.xyz
+        if z > U + 1e-9:
+            raise ValueError(f"{c.id}: {z} mm tall, only {U:.1f} mm under the items on top")
+        fits = [(a + c2, b + c2) for a, b in ((x, d), (d, x)) if a + c2 <= W + 1e-9]
+        if not fits:
+            raise ValueError(f"{c.id}: {x}x{d} mm doesn't fit the box interior {W:.1f}x{D:.1f}")
+        w, dd = min(fits, key=lambda f: f[1])
+        for i in range(c.count):
+            y -= dd
+            out.append(Reserved(c.id if c.count == 1 else f"{c.id}#{i + 1}", 0.0, y, w, dd, z))
+    if y < 0:
+        raise ValueError(f"loose objects need {D - y:.1f} mm of box length, only {D:.1f}")
+    return out
+
+
+def _place_fill(t: TrayPlan, layout: Layout, h: float) -> Placement:
+    """Give a fill tray the largest free rectangle and size its single well to the interior."""
+    if not layout.free:
+        raise ValueError(f"fill tray {t.id}: no free floor area left")
+    rect = max(layout.free, key=lambda f: f[2] * f[3])
+    x, y, w, d, li = rect
+    ix, iy = w - 2 * t.wall, d - 2 * t.wall
+    for i, s, l, _ in t.items:
+        if not ((s <= ix + 1e-9 and l <= iy + 1e-9) or (s <= iy + 1e-9 and l <= ix + 1e-9)):
+            raise ValueError(f"{i}: {s:.1f}x{l:.1f} mm doesn't fit fill tray {t.id} ({ix:.1f}x{iy:.1f} inside)")
+    if ix < t.wells[0].x - 1e-9 and iy < t.wells[0].x - 1e-9:
+        raise ValueError(f"fill tray {t.id}: largest free area {w:.1f}x{d:.1f} is too small")
+    layout.free.remove(rect)
+    t.wells = [Well("contents", "object", ix, iy, t.wells[0].content_z)]
+    t.w, t.d = w, d
+    return Placement(t, x, y, w, d, False, li, -1, 0.0, h)
+
+
 def solve(game: Game, rules: Rules, printer: Printer) -> Layout:
-    trays = plan_trays(game, rules)
+    planned = plan_trays(game, rules)
+    trays = [t for t in planned if not t.fill]
+    fills = [t for t in planned if t.fill]
     W = game.box.inner_xyz[0] - rules.box_margin
     D = game.box.inner_xyz[1] - rules.box_margin
     U = usable_height(game, rules)
+    reserved = _reserve(game, rules, W, D, U)
+    D = min((r.y for r in reserved), default=D)          # trays pack in front of the loose strips
 
     layers = []
     remaining = trays
@@ -114,7 +168,7 @@ def solve(game: Game, rules: Rules, printer: Printer) -> Layout:
         layers.append((placed, shelves))
         remaining = left
 
-    layout = Layout((W, D), rules.box_margin / 2, U, [], 0.0)
+    layout = Layout((W, D), rules.box_margin / 2, U, [], 0.0, reserved=reserved)
     z = 0.0
     for li, (placed, shelves) in enumerate(layers):
         top = li == len(layers) - 1
@@ -129,6 +183,18 @@ def solve(game: Game, rules: Rules, printer: Printer) -> Layout:
             p.layer, p.z, p.h = li, z, h
         layout.placements += placed
         z += h
+
+    if fills:
+        if rules.stretch:
+            raise ValueError("fill trays need rules.stretch: false (stretching leaves no free area)")
+        if len(layers) > 1:
+            raise ValueError("fill trays need the other trays to fit in one layer")
+        if not layers:
+            layout.free = [(0.0, 0.0, W, D, 0)]
+        for t in fills:
+            p = _place_fill(t, layout, U)
+            layout.fill += p.w * p.d / (W * D)
+            layout.placements.append(p)
 
     for p in layout.placements:
         grown = max(p.w - (p.tray.d if p.rotated else p.tray.w), p.d - (p.tray.w if p.rotated else p.tray.d)) / 2

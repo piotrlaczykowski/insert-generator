@@ -34,15 +34,18 @@ def png(scad: Path, out: Path, view: str, *defines: str, full_render: bool = Tru
           "--projection=ortho", "--viewall", "--autocenter", f"--camera=0,0,0,{VIEWS[view]},0", str(scad)])
 
 
-def tray(scad: Path, tray_id: str, out_dir: Path, views: bool = True) -> list[str]:
-    """Export one tray. Returns BIT validation warnings."""
-    which = f'which="{tray_id}"'
-    warnings = bit_warnings(_run(["-D", which, "-o", str(out_dir / f"{tray_id}.stl"), str(scad)]))
-    _run(["-D", which, "-o", str(out_dir / f"{tray_id}.3mf"), str(scad)])
+def tray(scad: Path, tray_id: str, out_dir: Path, views: bool = True, lid: bool = False) -> list[str]:
+    """Export one tray (and its lid as <tray>_lid.*, if it has one). Returns BIT validation warnings."""
+    which = ["-D", f'which="{tray_id}"']
+    parts = [(tray_id, ["-D", 'part="BOX"']), (f"{tray_id}_lid", ["-D", 'part="LID"'])] if lid else [(tray_id, [])]
+    warnings: list[str] = []
+    for name, part in parts:
+        warnings += bit_warnings(_run([*which, *part, "-o", str(out_dir / f"{name}.stl"), str(scad)]))
+        _run([*which, *part, "-o", str(out_dir / f"{name}.3mf"), str(scad)])
     if views:
         for v in VIEWS:
-            png(scad, out_dir / f"{tray_id}_{v}.png", v, "-D", which)
-    return warnings
+            png(scad, out_dir / f"{tray_id}_{v}.png", v, *which, *parts[0][1])
+    return list(dict.fromkeys(warnings))
 
 
 def assembly(scad: Path, out_dir: Path) -> None:

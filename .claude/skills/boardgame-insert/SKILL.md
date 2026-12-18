@@ -51,6 +51,7 @@ Requires OpenSCAD nightly on PATH (or `OPENSCAD=/path`).
 | Two decks in one well | `compartments: [[deck_a, deck_b]]` |
 | Trays fill the box (costs filament: solid walls) | `rules: {stretch: true}` |
 | Thicker items on top | add them to `on_top` with measured `xyz` |
+| Object too tall for a tray floor (stored assembled) | component `loose: true`, in no tray: trays leave floor space for it |
 
 ## Red flags: stop
 | Thought | Reality |

@@ -73,7 +73,58 @@ def test_tall_card_stack_fits_usable_depth(raw, orientation):
         assert wells[0].upright and wells[0].x == pytest.approx(64 + 2 * rules.clearance)
 
 
+def test_loose_object_reserves_box_space_without_a_tray(raw):
+    # 44 mm: fits under the on-top items (usable height) but not inside a tray, which has a floor.
+    raw["components"].append({"id": "tower", "name": "Tower", "kind": "object", "loose": True, "xyz": [140, 60, 44]})
+    game, rules, layout = _solve(raw)
+    assert usable_height(game, rules) - rules.floor < 44 <= usable_height(game, rules)
+    assert all("tower" not in [w.label for w in p.tray.wells] for p in layout.placements)
+    (r,) = layout.reserved
+    assert r.id == "tower" and r.w >= 140 + 2 * rules.clearance and r.d >= 60 + 2 * rules.clearance
+    W, D = game.box.inner_xyz[0] - rules.box_margin, game.box.inner_xyz[1] - rules.box_margin
+    assert r.x >= 0 and r.y >= 0 and r.x + r.w <= W + 1e-6 and r.y + r.d <= D + 1e-6
+    for p in layout.placements:
+        assert p.x + p.w <= r.x + 1e-6 or r.x + r.w <= p.x + 1e-6 or p.y + p.d <= r.y + 1e-6 or r.y + r.d <= p.y + 1e-6
+
+    raw["components"][-1]["xyz"][2] = 45
+    with pytest.raises(ValueError, match="tower"):
+        _solve(raw)
+
+
+def _with_fill_tray(raw: dict) -> dict:
+    raw["trays"] = [t for t in raw["trays"] if t["id"] != "die"]
+    raw["trays"].append({"id": "bag", "fill": True, "lid": "sliding", "compartments": ["die"]})
+    return raw
+
+
+def test_fill_tray_takes_the_largest_free_area_with_one_open_well(raw):
+    *_, without = _solve({**raw, "trays": [t for t in raw["trays"] if t["id"] != "die"],
+                          "components": [c for c in raw["components"] if c["id"] != "die"]})
+    game, rules, layout = _solve(_with_fill_tray(raw))
+    W, D = layout.area
+    bag = next(p for p in layout.placements if p.tray.id == "bag")
+    assert bag.w * bag.d == pytest.approx(max(w * d for _, _, w, d, _ in without.free))
+    assert bag.x >= 0 and bag.y >= 0 and bag.x + bag.w <= W + 1e-6 and bag.y + bag.d <= D + 1e-6
+    for a, b in combinations(layout.placements, 2):
+        assert a.x + a.w <= b.x + 1e-6 or b.x + b.w <= a.x + 1e-6 or a.y + a.d <= b.y + 1e-6 or b.y + b.d <= a.y + 1e-6
+    (well,) = bag.tray.wells
+    assert (well.x, well.y) == pytest.approx((bag.w - 2 * rules.lid_wall, bag.d - 2 * rules.lid_wall))
+    assert bag.h == pytest.approx(usable_height(game, rules))
+
+
+def test_fill_tray_refuses_contents_that_do_not_fit(raw):
+    raw = _with_fill_tray(raw)
+    next(c for c in raw["components"] if c["id"] == "die")["xyz"] = [16, 16, 47]
+    with pytest.raises(ValueError, match="die"):
+        _solve(raw)
+
+
 @pytest.mark.parametrize("mutate, error", [
+    (lambda r: r["trays"][0].__setitem__("compartments", []), "compartments"),
+    (lambda r: r["trays"][0].__setitem__("lid", "magnetic"), "lid"),
+    (lambda r: r["components"].append({"id": "t", "name": "T", "kind": "object", "loose": True, "xyz": [1, 1, 1]})
+     or r["trays"][2]["compartments"].append("t"), "loose"),
+    (lambda r: r["components"][0].__setitem__("loose", True), "loose"),
     (lambda r: r["trays"][0]["compartments"].append("ghost"), "unknown components"),
     (lambda r: r["trays"].pop(), "not in any tray"),
     (lambda r: r["trays"][2]["compartments"].append("deck_a"), "more than one compartment"),
@@ -129,6 +180,24 @@ def test_rendered_trays_match_layout_exterior(tmp_path):
         ring = _stl_bbox(out / "fit" / f"{p.tray.id}.stl")
         assert [hi - lo for lo, hi in ring] == pytest.approx([X, Y, rules.floor + 5], abs=0.01)
     assert (out / "assembly_iso.png").exists()
+
+
+@pytest.mark.skipif(not (shutil.which("openscad") or __import__("os").environ.get("OPENSCAD")),
+                    reason="OpenSCAD not installed")
+def test_lidded_fill_tray_renders_box_and_separate_lid(raw, tmp_path):
+    (tmp_path / "game.yaml").write_text(yaml.safe_dump(_with_fill_tray(raw)))
+    result = CliRunner().invoke(app, ["build", str(tmp_path), "--fit-test", "5"])
+    assert result.exit_code == 0, result.output
+    assert "BIT" not in result.output
+
+    *_, layout = _solve(_with_fill_tray(yaml.safe_load((FIXTURE / "game.yaml").read_text())))
+    bag = next(p for p in layout.placements if p.tray.id == "bag")
+    out = tmp_path / "out"
+    assert [hi - lo for lo, hi in _stl_bbox(out / "bag.stl")] == pytest.approx(list(bag.size), abs=0.01)
+    lid = [hi - lo for lo, hi in _stl_bbox(out / "bag_lid.stl")]
+    assert lid[0] < bag.size[0] and lid[1] < bag.size[1] and lid[2] < 3
+    assert (out / "bag_lid.3mf").stat().st_size > 0
+    assert not (out / "fit" / "bag_lid.stl").exists()                 # fit rings have no lid
 
 
 @pytest.mark.skipif(slicer.bambu() is None or not shutil.which("openscad"), reason="needs Bambu Studio and OpenSCAD")

@@ -47,6 +47,10 @@ def build_report(game: Game, rules: Rules, layout: Layout, bit_warnings: list[st
                             for w in p.tray.wells)
         lines.append(f"| {p.tray.id} | {_f(sx)} x {_f(sy)} x {_f(sz)} | "
                      f"{_f(p.x + layout.offset)}, {_f(p.y + layout.offset)}, {_f(p.z)} | {'yes' if p.rotated else 'no'} | {wells} |")
+    if layout.reserved:
+        lines += ["", "Loose objects (no tray; the trays leave this floor space free):"]
+        lines += [f"- {r.id}: {_f(r.w)} x {_f(r.d)} x {_f(r.h)} at ({_f(r.x + layout.offset)}, {_f(r.y + layout.offset)})"
+                  for r in layout.reserved]
     if layout.free:
         lines += ["", "Free space before stretching (x, y, w, d, layer):"]
         lines += [f"- {_f(x)}, {_f(y)}: {_f(w)} x {_f(d)} (layer {li})" for x, y, w, d, li in layout.free]
