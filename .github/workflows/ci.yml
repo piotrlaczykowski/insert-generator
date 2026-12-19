@@ -39,7 +39,7 @@ jobs:
           mkdir -p build && cp -r tests/fixtures/testgame build/
           uv run insertgen build build/testgame
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: inserts
           path: |
