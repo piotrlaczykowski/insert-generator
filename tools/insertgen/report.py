@@ -43,10 +43,15 @@ def build_report(game: Game, rules: Rules, layout: Layout, bit_warnings: list[st
     ]
     for p in layout.placements:
         sx, sy, sz = p.size
-        wells = "<br>".join(f"{w.label}{' upright' if w.upright else ''}: {_f(w.x)} x {_f(w.y)}, {_f(w.content_z)}"
+        wells = "<br>".join(f"{w.label}{' upright' if w.upright else ''}{' turned' if w.turned else ''}: {_f(w.x)} x {_f(w.y)}, {_f(w.content_z)}"
                             for w in p.tray.wells)
         lines.append(f"| {p.tray.id} | {_f(sx)} x {_f(sy)} x {_f(sz)} | "
                      f"{_f(p.x + layout.offset)}, {_f(p.y + layout.offset)}, {_f(p.z)} | {'yes' if p.rotated else 'no'} | {wells} |")
+    if layout.reserved:
+        lines += ["", "Loose objects (no tray; they stand on the box floor in a floorless frame, `<id>_frame`):"]
+        lines += [f"- {r.id} ({_f(r.h)} mm tall): frame {_f(r.w)} x {_f(r.d)} x {_f(r.frame_h)}, opening "
+                  f"{_f(r.ix)} x {_f(r.iy)}, at ({_f(r.x + layout.offset)}, {_f(r.y + layout.offset)})"
+                  for r in layout.reserved]
     if layout.free:
         lines += ["", "Free space before stretching (x, y, w, d, layer):"]
         lines += [f"- {_f(x)}, {_f(y)}: {_f(w)} x {_f(d)} (layer {li})" for x, y, w, d, li in layout.free]
