@@ -26,13 +26,16 @@ class Placement:
 
 @dataclass
 class Reserved:
-    """A loose object: floor space the trays leave free (box frame, packable-area origin)."""
+    """A loose object's strip (box frame, packable-area origin), held by a floorless frame that fills it."""
     id: str
     x: float
     y: float
-    w: float
+    w: float                       # strip = frame exterior
     d: float
-    h: float
+    h: float                       # object height
+    ix: float = 0.0                # frame opening: object + clearance
+    iy: float = 0.0
+    frame_h: float = 0.0
 
 
 @dataclass
@@ -53,7 +56,7 @@ def _shelf_pack(trays: list[TrayPlan], W: float, D: float, tall_shelves: bool):
     placed: list[Placement] = []
     left: list[TrayPlan] = []
     for t in trays:
-        orients = [(t.w, t.d, False), (t.d, t.w, True)]
+        orients = [o for o in [(t.w, t.d, False), (t.d, t.w, True)] if t.rotate is None or o[2] == t.rotate]
         for si, s in enumerate(shelves):
             fits = [o for o in orients if o[1] <= s[1] + 1e-9 and s[2] + o[0] <= W + 1e-9]
             if fits:
@@ -110,21 +113,27 @@ def _stretch(placed: list[Placement], shelves, W: float, D: float):
         y += h + extra_y
 
 
+MIN_FRAME_WALL = 0.8               # two perimeters at 0.4
+
+
 def _reserve(game: Game, rules: Rules, W: float, D: float, U: float) -> list[Reserved]:
-    """Loose objects get full-width strips at the far Y end, one per piece, longest side along X if it fits."""
+    """Loose objects get full-width strips at the far Y end, one per piece, longest side along X if it fits.
+    Each strip is filled by a floorless frame: wall to wall in X, rules.wall-thick walls in Y."""
     out, y = [], D
     c2 = 2 * rules.clearance
     for c in (c for c in game.components if c.loose):
         x, d, z = c.xyz
         if z > U + 1e-9:
             raise ValueError(f"{c.id}: {z} mm tall, only {U:.1f} mm under the items on top")
-        fits = [(a + c2, b + c2) for a, b in ((x, d), (d, x)) if a + c2 <= W + 1e-9]
+        fits = [(a + c2, b + c2) for a, b in ((x, d), (d, x)) if a + c2 + 2 * MIN_FRAME_WALL <= W + 1e-9]
         if not fits:
-            raise ValueError(f"{c.id}: {x}x{d} mm doesn't fit the box interior {W:.1f}x{D:.1f}")
-        w, dd = min(fits, key=lambda f: f[1])
+            raise ValueError(f"{c.id}: {x}x{d} mm plus a frame doesn't fit the box interior {W:.1f}x{D:.1f}")
+        ix, iy = min(fits, key=lambda f: f[1])
+        dd = iy + 2 * rules.wall
         for i in range(c.count):
             y -= dd
-            out.append(Reserved(c.id if c.count == 1 else f"{c.id}#{i + 1}", 0.0, y, w, dd, z))
+            out.append(Reserved(c.id if c.count == 1 else f"{c.id}#{i + 1}", 0.0, y, W, dd, z,
+                                ix, iy, min(rules.frame_height, z)))
     if y < 0:
         raise ValueError(f"loose objects need {D - y:.1f} mm of box length, only {D:.1f}")
     return out
@@ -146,6 +155,39 @@ def _place_fill(t: TrayPlan, layout: Layout, h: float) -> Placement:
     t.wells = [Well("contents", "object", ix, iy, t.wells[0].content_z)]
     t.w, t.d = w, d
     return Placement(t, x, y, w, d, False, li, -1, 0.0, h)
+
+
+def _overlap(a, b) -> bool:
+    ax, ay, aw, ad = a
+    bx, by, bw, bd = b
+    return ax < bx + bw - 1e-6 and bx < ax + aw - 1e-6 and ay < by + bd - 1e-6 and by < ay + ad - 1e-6
+
+
+def _snug(layout: Layout, W: float, D: float, gap_max: float) -> None:
+    """Close gaps up to gap_max between trays, frames and box walls by growing trays (thicker walls)."""
+    rects = lambda: [(p.x, p.y, p.w, p.d) for p in layout.placements] + [(r.x, r.y, r.w, r.d) for r in layout.reserved]
+    for p in layout.placements:
+        others = [r for r in rects() if r != (p.x, p.y, p.w, p.d)]
+        span_y = [o for o in others if o[1] < p.y + p.d - 1e-6 and p.y < o[1] + o[3] - 1e-6]
+        right = min([W] + [o[0] for o in span_y if o[0] >= p.x + p.w - 1e-6]) - (p.x + p.w)
+        left = p.x - max([0.0] + [o[0] + o[2] for o in span_y if o[0] + o[2] <= p.x + 1e-6])
+        if 1e-6 < right <= gap_max:
+            p.w += right
+        if 1e-6 < left <= gap_max:
+            p.x, p.w = p.x - left, p.w + left
+        others = [r for r in rects() if r != (p.x, p.y, p.w, p.d)]
+        span_x = [o for o in others if o[0] < p.x + p.w - 1e-6 and p.x < o[0] + o[2] - 1e-6]
+        up = min([D] + [o[1] for o in span_x if o[1] >= p.y + p.d - 1e-6]) - (p.y + p.d)
+        down = p.y - max([0.0] + [o[1] + o[3] for o in span_x if o[1] + o[3] <= p.y + 1e-6])
+        if 1e-6 < up <= gap_max:
+            p.d += up
+        if 1e-6 < down <= gap_max:
+            p.y, p.d = p.y - down, p.d + down
+        if p.tray.fill:                                   # the fill well follows its tray
+            w = p.tray.wells[0]
+            p.tray.wells = [Well(w.label, w.kind, p.w - 2 * p.tray.wall, p.d - 2 * p.tray.wall, w.content_z)]
+            p.tray.w, p.tray.d = p.w, p.d
+    layout.free = [f for f in layout.free if not any(_overlap(f[:4], r) for r in rects())]
 
 
 def solve(game: Game, rules: Rules, printer: Printer) -> Layout:
@@ -195,6 +237,8 @@ def solve(game: Game, rules: Rules, printer: Printer) -> Layout:
             p = _place_fill(t, layout, U)
             layout.fill += p.w * p.d / (W * D)
             layout.placements.append(p)
+    if not rules.stretch and rules.snug_max > 0:
+        _snug(layout, W, D, rules.snug_max)
 
     for p in layout.placements:
         grown = max(p.w - (p.tray.d if p.rotated else p.tray.w), p.d - (p.tray.w if p.rotated else p.tray.d)) / 2

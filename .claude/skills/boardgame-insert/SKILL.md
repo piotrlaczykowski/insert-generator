@@ -47,11 +47,12 @@ Requires OpenSCAD nightly on PATH (or `OPENSCAD=/path`).
 ## Quick reference
 | Need | game.yaml |
 |---|---|
-| Cards stand on edge | component `orientation: upright` |
+| Cards (or square tiles) stand on edge | component `orientation: upright` (tokens stay flat unless set) |
 | Two decks in one well | `compartments: [[deck_a, deck_b]]` |
 | Trays fill the box (costs filament: solid walls) | `rules: {stretch: true}` |
 | Thicker items on top | add them to `on_top` with measured `xyz` |
 | Object too tall for a tray floor (stored assembled) | component `loose: true`, in no tray: trays leave floor space for it |
+| Second row of wells in one tray (e.g. a thin slot behind a row) | tray `rows: [[a, b], [c]]` instead of `compartments`; `turn: [c]` lays its well long side along X |
 
 ## Red flags: stop
 | Thought | Reality |

@@ -5,6 +5,7 @@ from pathlib import Path
 from .model import Game, Rules
 from .solver import Layout
 
+CUTOUT_LIP = 10.0   # mm of wall left under a finger cutout
 BIT_LIB = Path(__file__).resolve().parents[2] / "vendor" / "bit" / "boardgame_insert_toolkit_lib.4.12.0.scad"
 
 
@@ -20,20 +21,31 @@ def _features(p, rules: Rules, Z: float, bw: float) -> list[str]:
     """Wells of one tray. Z: BIT box height; bw: BIT wall/floor (POSITION_XY is measured inside it)."""
     X, Y, _ = p.size
     wells = p.tray.wells
-    row = sum(w.x for w in wells) + rules.divider * (len(wells) - 1)
-    x = (X - row) / 2
+    # The block of wells (rows, see sizing._arrange) is centred in the tray, so grown trays get even walls.
+    ox = (X - max(w.px + w.x for w in wells)) / 2
+    oy = (Y - max(w.py + w.y for w in wells)) / 2
     out = []
     for w in wells:
         # BIT measures POSITION_XY from the interior corner, i.e. offset by G_WALL_THICKNESS (= floor here).
         lines = [f"[ FTR_COMPARTMENT_SIZE_XYZ, {_vec(w.x, w.y, Z - bw)} ]",
-                 f"[ POSITION_XY, {_vec(x - bw, (Y - w.y) / 2 - bw)} ]"]
-        if w.kind == "cards":
-            lines.append("[ FTR_CUTOUT_SIDES_4B, [t, t, f, f] ]")
-        elif w.kind == "tokens":
-            lines.append("[ FTR_SHAPE, FILLET ]")
+                 f"[ POSITION_XY, {_vec(ox + w.px - bw, oy + w.py - bw)} ]"]
+        if w.kind in ("cards", "tokens"):
+            # A finger needs a card's face, not its edge. Upright cards face X (the stack runs along X): cut the
+            # side walls and dividers. Flat stacks and turned slots: cut front/back, but only outer walls,
+            # since a cutout into a neighbouring row would open the wells up.
+            if w.upright and not w.turned:
+                sides = "f, f, t, t"
+            else:
+                sides = f"{'t' if w.row == 0 else 'f'}, {'t' if w.last_row else 'f'}, f, f"
+            lines.append(f"[ FTR_CUTOUT_SIDES_4B, [{sides}] ]")
+            if w.turned:
+                # Cards stand face to the wall in a thin slot: a deep, half-height scoop (BIT needs depth > radius).
+                lines += ["[ FTR_CUTOUT_DEPTH_PCT, 100 ]", "[ FTR_CUTOUT_HEIGHT_PCT, 50 ]"]
+            elif Z - bw > 3 * CUTOUT_LIP:   # shallow wells (fit-test rings) keep BIT's full-depth cutout
+                # Stop above the floor: a cutout down to it cuts the floor too, and card edges catch on the hole.
+                lines.append(f"[ FTR_CUTOUT_HEIGHT_PCT, {_n(100 * (1 - CUTOUT_LIP / (Z - bw)))} ]")
         out.append(f"        [ BOX_FEATURE,  // {w.label}{' (upright)' if w.upright else ''}\n"
                    + "".join(f"            {line},\n" for line in lines) + "        ],")
-        x += w.x + rules.divider
     return out
 
 
@@ -68,7 +80,17 @@ def render_scad(game: Game, rules: Rules, layout: Layout, scad_path: Path, lids:
         f"    [ G_LID_THICKNESS, {_n(rules.lid_thickness)} ],\n"
         # BIT's wall global is only used for its floor check and the feature offset; real walls come from sizes.
         f"    [ G_WALL_THICKNESS, {_n(rules.floor)} ],\n"
-        + "\n".join(boxes) + "\n];\n\nMake(data);\n")
+        + "\n".join(boxes) + "\n];\n\nMake(data);\n"
+        + "".join(_frame(r) for r in layout.reserved))
+
+
+def _frame(r) -> str:
+    """Floorless frame around a loose object (plain OpenSCAD; BIT boxes always have a floor)."""
+    return (f"\n// {r.id}: floorless frame, the object stands on the box floor inside it\n"
+            f"if (which == \"{r.id}_frame\") difference() {{\n"
+            f"    cube({_vec(r.w, r.d, r.frame_h)});\n"
+            f"    translate({_vec((r.w - r.ix) / 2, (r.d - r.iy) / 2, -1)}) cube({_vec(r.ix, r.iy, r.frame_h + 2)});\n"
+            f"}}\n")
 
 
 def render_assembly(game: Game, layout: Layout, stl_dir: Path, path: Path) -> str:
@@ -83,8 +105,10 @@ def render_assembly(game: Game, layout: Layout, stl_dir: Path, path: Path) -> st
                 else f"translate({_vec(x, y, p.z)})")
         parts.append(f"{move} color(\"SteelBlue\") import(\"{rel}/{p.tray.id}.stl\");")
     for r in layout.reserved:
-        parts.append(f"translate({_vec(r.x + layout.offset, r.y + layout.offset, 0)}) "
-                     f"color(\"Orange\", 0.5) cube({_vec(r.w, r.d, r.h)});   // loose: {r.id}")
+        x, y = r.x + layout.offset, r.y + layout.offset
+        parts.append(f"translate({_vec(x, y, 0)}) color(\"SteelBlue\") import(\"{rel}/{r.id}_frame.stl\");")
+        parts.append(f"translate({_vec(x + (r.w - r.ix) / 2, y + (r.d - r.iy) / 2, 0)}) "
+                     f"color(\"Orange\", 0.5) cube({_vec(r.ix, r.iy, r.h)});   // loose: {r.id}")
     z = layout.usable_h + 0.1      # tiny gap avoids z-fighting with tray tops in the preview
     for t in game.on_top:
         tx, ty, tz = t.xyz

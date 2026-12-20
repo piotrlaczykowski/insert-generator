@@ -16,6 +16,8 @@ rules:
   stretch: false            # true grows trays to fill the box, but BIT walls are solid: ~5x filament in a sparse box
   lid_wall: 2.0             # walls (and floor) of a tray with a lid: thinner walls leave the sliding-lid detent too weak
   lid_thickness: 1.6        # the lid sits in the top of the tray; tray body + lid = tray height
+  snug_max: 5.0             # nothing may rattle: trays grow (thicker walls) into gaps up to this wide
+  frame_height: 15.0        # loose objects stand in a floorless frame this tall that fills their strip
 
 # `insertgen build --slice`: Bambu Studio CLI, system profiles from the app bundle.
 slicer:

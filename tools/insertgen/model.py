@@ -28,6 +28,8 @@ class Rules(Strict):
     stretch: bool
     lid_wall: PositiveFloat = 2.0        # walls of a lidded tray: room for the sliding lid's grooves and detents
     lid_thickness: PositiveFloat = 1.6   # BIT lid; the tray body is this much lower so tray + lid = tray height
+    snug_max: float = Field(default=5.0, ge=0)   # gaps up to this wide are closed by growing the neighbouring tray
+    frame_height: PositiveFloat = 15.0  # floorless frame that holds a loose object in place
 
 
 class Slicer(Strict):
@@ -89,8 +91,8 @@ class Component(Strict):
                 raise ValueError(f"{self.id}: objects need xyz")
         elif self.size_xy is None or self.stack is None:
             raise ValueError(f"{self.id}: {self.kind} need size_xy and stack")
-        if self.orientation == "upright" and self.kind != "cards":
-            raise ValueError(f"{self.id}: only cards can be upright")
+        if self.orientation == "upright" and self.kind == "object":
+            raise ValueError(f"{self.id}: objects can't be upright (give their xyz as stored)")
         if self.loose and self.kind != "object":
             raise ValueError(f"{self.id}: only objects can be loose")
         return self
@@ -101,19 +103,38 @@ class Tray(Strict):
     name: str | None = None
     # One entry per compartment; a list shares one compartment (stacked together).
     compartments: list[str | list[str]] = []
+    # Instead of compartments: several rows of compartments, front (low Y) to back, each laid along X.
+    rows: list[list[str | list[str]]] = []
+    # Components whose compartment is turned 90 deg: long side along X (e.g. an upright slot behind a row).
+    turn: list[str] = []
     # fill: one open compartment, as large as the biggest free floor area the other trays leave;
     # its components lie in it loose and are only checked to fit.
     fill: bool = False
     lid: Literal["sliding"] | None = None
+    # Lock the tray's orientation in the box: false keeps its X (the row of wells) along the box's short side.
+    rotate: bool | None = None
 
     @model_validator(mode="after")
     def _has_compartments(self):
-        if not self.compartments and not self.fill:
+        if self.compartments and self.rows:
+            raise ValueError(f"tray {self.id}: give compartments or rows, not both")
+        if self.fill and (self.rows or self.turn):
+            raise ValueError(f"tray {self.id}: a fill tray has no rows or turned compartments")
+        if not self.compartments and not self.rows and not self.fill:
             raise ValueError(f"tray {self.id}: compartments are empty (only a fill tray may have none)")
+        if self.rows and not all(self.rows):
+            raise ValueError(f"tray {self.id}: empty row")
+        if stray := set(self.turn) - {i for g in self.groups() for i in g}:
+            raise ValueError(f"tray {self.id}: turn names components not in this tray: {sorted(stray)}")
         return self
 
+    def row_groups(self) -> list[list[list[str]]]:
+        """Compartment groups per row; plain compartments are one row."""
+        rows = self.rows or [self.compartments]
+        return [[[c] if isinstance(c, str) else c for c in row] for row in rows]
+
     def groups(self) -> list[list[str]]:
-        return [[c] if isinstance(c, str) else c for c in self.compartments]
+        return [g for row in self.row_groups() for g in row]
 
 
 class Game(Strict):

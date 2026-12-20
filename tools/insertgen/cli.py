@@ -54,6 +54,8 @@ def build(game_dir: Path,
     if render:
         for p in layout.placements:
             bit_warnings += rnd.tray(scad, p.tray.id, out, lid=bool(p.tray.lid))
+        for r in layout.reserved:
+            rnd.tray(scad, f"{r.id}_frame", out)
         asm = out / "assembly.scad"
         asm.write_text(render_assembly(game, layout, out, asm))
         rnd.assembly(asm, out)
@@ -62,8 +64,9 @@ def build(game_dir: Path,
         if not render or prn.slicer is None:
             typer.echo("--slice needs --render and a `slicer:` section in printer.yaml", err=True)
             raise typer.Exit(1)
-        estimates = {p.tray.id: slicer.estimate(out / f"{p.tray.id}.3mf", prn.slicer, out / "slice" / p.tray.id)
-                     for p in layout.placements}
+        parts = [p.tray.id for p in layout.placements] + [f"{r.id}_frame" for r in layout.reserved]
+        parts += [f"{p.tray.id}_lid" for p in layout.placements if p.tray.lid]
+        estimates = {t: slicer.estimate(out / f"{t}.3mf", prn.slicer, out / "slice" / t) for t in parts}
     report = build_report(game, rules, layout, bit_warnings, estimates)
     (out / "report.md").write_text(report)
     typer.echo(report)

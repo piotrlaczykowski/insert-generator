@@ -85,10 +85,48 @@ def test_loose_object_reserves_box_space_without_a_tray(raw):
     assert r.x >= 0 and r.y >= 0 and r.x + r.w <= W + 1e-6 and r.y + r.d <= D + 1e-6
     for p in layout.placements:
         assert p.x + p.w <= r.x + 1e-6 or r.x + r.w <= p.x + 1e-6 or p.y + p.d <= r.y + 1e-6 or r.y + r.d <= p.y + 1e-6
+    assert "tower" in (r.id for r in layout.reserved)
 
     raw["components"][-1]["xyz"][2] = 45
     with pytest.raises(ValueError, match="tower"):
         _solve(raw)
+
+
+def _rects(layout):
+    return [(p.tray.id, p.x, p.y, p.w, p.d) for p in layout.placements] + \
+           [(r.id, r.x, r.y, r.w, r.d) for r in layout.reserved]
+
+
+@pytest.mark.parametrize("snug_max", [0, 5, 1000])
+def test_trays_grow_into_gaps_up_to_snug_max(raw, snug_max):
+    raw["rules"] = {"snug_max": snug_max}
+    game, rules, layout = _solve(raw)
+    W, D = game.box.inner_xyz[0] - rules.box_margin, game.box.inner_xyz[1] - rules.box_margin
+    rects = _rects(layout)
+    for a, b in combinations(rects, 2):
+        _, ax, ay, aw, ad = a
+        _, bx, by, bw, bd = b
+        assert ax + aw <= bx + 1e-6 or bx + bw <= ax + 1e-6 or ay + ad <= by + 1e-6 or by + bd <= ay + 1e-6
+    for p in layout.placements:
+        # gap to the nearest neighbour (or box wall) right and up: either closed or bigger than snug_max
+        right = min([W] + [x for _, x, y, w, d in rects if y < p.y + p.d - 1e-6 and p.y < y + d - 1e-6 and x >= p.x + p.w - 1e-6]) - (p.x + p.w)
+        up = min([D] + [y for _, x, y, w, d in rects if x < p.x + p.w - 1e-6 and p.x < x + w - 1e-6 and y >= p.y + p.d - 1e-6]) - (p.y + p.d)
+        for g in (right, up):
+            assert g < 1e-6 or g > snug_max
+        X, Y, _ = p.size
+        row = sum(w.x for w in p.tray.wells) + rules.divider * (len(p.tray.wells) - 1)
+        assert (X - row) / 2 >= p.tray.wall - 1e-6 and all((Y - w.y) / 2 >= p.tray.wall - 1e-6 for w in p.tray.wells)
+
+
+def test_loose_object_gets_a_floorless_frame_filling_its_strip(raw):
+    raw["components"].append({"id": "tower", "name": "Tower", "kind": "object", "loose": True, "xyz": [140, 60, 44]})
+    game, rules, layout = _solve(raw)
+    (r,) = layout.reserved
+    W = game.box.inner_xyz[0] - rules.box_margin
+    assert r.w == pytest.approx(W)                                    # wall to wall: the object can't slide
+    assert r.d == pytest.approx(60 + 2 * rules.clearance + 2 * rules.wall)
+    assert (r.ix, r.iy) == pytest.approx((140 + 2 * rules.clearance, 60 + 2 * rules.clearance))
+    assert r.frame_h == pytest.approx(rules.frame_height)
 
 
 def _with_fill_tray(raw: dict) -> dict:
@@ -119,6 +157,26 @@ def test_fill_tray_refuses_contents_that_do_not_fit(raw):
         _solve(raw)
 
 
+@pytest.mark.parametrize("rotate", [True, False])
+def test_tray_rotate_locks_its_orientation(raw, rotate):
+    raw["trays"][0]["rotate"] = rotate
+    _, _, layout = _solve(raw)
+    assert next(p for p in layout.placements if p.tray.id == "big").rotated is rotate
+
+
+def test_rows_stack_front_to_back_and_turned_wells_lie_along_x(raw):
+    raw["trays"][1] = {"id": "small", "rows": [["coins"], [["deck_b", "deck_c"]]], "turn": ["deck_b"]}
+    game, rules, layout = _solve(raw)
+    t = next(p.tray for p in layout.placements if p.tray.id == "small")
+    coins, cards = t.wells
+    assert cards.turned and cards.x > cards.y                     # slot: long side along X
+    assert cards.py >= coins.py + coins.y + rules.divider - 1e-6  # behind the first row, divider between
+    assert t.d == pytest.approx(2 * t.wall + coins.y + rules.divider + cards.y)
+    assert t.w == pytest.approx(2 * t.wall + max(coins.x, cards.x))
+    for w in t.wells:
+        assert 0 <= w.px and w.px + w.x <= t.w - 2 * t.wall + 1e-6
+
+
 @pytest.mark.parametrize("mutate, error", [
     (lambda r: r["trays"][0].__setitem__("compartments", []), "compartments"),
     (lambda r: r["trays"][0].__setitem__("lid", "magnetic"), "lid"),
@@ -129,6 +187,9 @@ def test_fill_tray_refuses_contents_that_do_not_fit(raw):
     (lambda r: r["trays"].pop(), "not in any tray"),
     (lambda r: r["trays"][2]["compartments"].append("deck_a"), "more than one compartment"),
     (lambda r: r["trays"][1].__setitem__("compartments", [["deck_b", "coins"], "deck_c"]), "one kind"),
+    (lambda r: r["trays"][1].__setitem__("rows", [["coins"]]), "not both"),
+    (lambda r: r["trays"][1].__setitem__("turn", ["deck_a"]), "turn"),
+    (lambda r: r["components"][4].__setitem__("orientation", "upright"), "objects can't be upright"),
 ])
 def test_schema_rejects_inconsistent_trays(raw, mutate, error):
     mutate(raw)
@@ -198,6 +259,19 @@ def test_lidded_fill_tray_renders_box_and_separate_lid(raw, tmp_path):
     assert lid[0] < bag.size[0] and lid[1] < bag.size[1] and lid[2] < 3
     assert (out / "bag_lid.3mf").stat().st_size > 0
     assert not (out / "fit" / "bag_lid.stl").exists()                 # fit rings have no lid
+
+
+@pytest.mark.skipif(not (shutil.which("openscad") or __import__("os").environ.get("OPENSCAD")),
+                    reason="OpenSCAD not installed")
+def test_loose_frame_renders_at_its_strip_size(raw, tmp_path):
+    raw["components"].append({"id": "tower", "name": "Tower", "kind": "object", "loose": True, "xyz": [140, 60, 44]})
+    (tmp_path / "game.yaml").write_text(yaml.safe_dump(raw))
+    result = CliRunner().invoke(app, ["build", str(tmp_path), "--no-render"])
+    assert result.exit_code == 0, result.output
+    *_, layout = _solve(raw)
+    (r,) = layout.reserved
+    render.tray(tmp_path / "insert.scad", "tower_frame", tmp_path, views=False)
+    assert [hi - lo for lo, hi in _stl_bbox(tmp_path / "tower_frame.stl")] == pytest.approx([r.w, r.d, r.frame_h], abs=0.01)
 
 
 @pytest.mark.skipif(slicer.bambu() is None or not shutil.which("openscad"), reason="needs Bambu Studio and OpenSCAD")

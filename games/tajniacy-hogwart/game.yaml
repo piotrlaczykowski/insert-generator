@@ -29,53 +29,61 @@ components:
   - id: map_stand
     name: Podstawka na kartę mapy
     kind: object
-    xyz: [72, 75, 38]
+    xyz: [72, 76, 38]      # measured 75; fit test (2026-12-19) needed 1 mm more
   - id: tiles_gryffindor
     name: Kafelki Gryffindoru
     kind: tokens
     count: 9
+    orientation: upright   # on edge like the cards beside them
     size_xy: [65, 65]
     stack: {count: 43, height: 60}  # all 43 tiles measured together
   - id: tiles_slytherin
     name: Kafelki Slytherinu
     kind: tokens
     count: 9
+    orientation: upright   # on edge like the cards beside them
     size_xy: [65, 65]
     stack: {count: 43, height: 60}  # all 43 tiles measured together
   - id: tiles_ravenclaw
     name: Kafelki Ravenclawu
     kind: tokens
     count: 9
+    orientation: upright   # on edge like the cards beside them
     size_xy: [65, 65]
     stack: {count: 43, height: 60}  # all 43 tiles measured together
   - id: tiles_hufflepuff
     name: Kafelki Hufflepuffu
     kind: tokens
     count: 9
+    orientation: upright   # on edge like the cards beside them
     size_xy: [65, 65]
     stack: {count: 43, height: 60}  # all 43 tiles measured together
   - id: tiles_doors
     name: Kafelki zamkniętych drzwi
     kind: tokens
     count: 6
+    orientation: upright   # on edge like the cards beside them
     size_xy: [65, 65]
     stack: {count: 43, height: 60}  # all 43 tiles measured together
   - id: tile_filch
     name: Kafelek Argusa Filcha
     kind: tokens
     count: 1
+    orientation: upright   # on edge like the cards beside them
     size_xy: [65, 65]
     stack: {count: 43, height: 60}  # all 43 tiles measured together
   - id: ability_cards
     name: Karty umiejętności domów
     kind: cards
     count: 4
+    orientation: upright
     size_xy: [61, 104]
     stack: {count: 12, height: 3.5}  # all 12 rectangular cards measured together
   - id: herbology_cards
     name: Karty zielarstwa
     kind: cards
     count: 8
+    orientation: upright
     size_xy: [61, 104]
     stack: {count: 12, height: 3.5}  # all 12 rectangular cards measured together
   - id: hourglass_rack
@@ -83,16 +91,24 @@ components:
     kind: object
     loose: true            # 67 mm tall: no room for a tray floor under the 1 mm rulebook
     xyz: [150, 67, 67]
+rules:
+  snug_max: 6.0           # upright tiles leave 5.4 mm across the card tray: close it too
 trays:
-  # One piece for the cards and tiles: words + maps stand in one well, all 43 tiles in one well (colours as layers).
+  # One piece for the cards and tiles: words, maps and all 43 tiles (colours as layers) each in their own well;
+  # behind them a slot where the 12 large cards stand on their long edge.
   - id: main
     name: Karty + kafelki
-    compartments:
-      - [word_cards, map_cards]
-      - [tiles_gryffindor, tiles_slytherin, tiles_ravenclaw, tiles_hufflepuff, tiles_doors, tile_filch]
-  # Lidded box in whatever floor area is left. Also holds the unmeasured banners and all 45 tokens, loose.
+    rows:
+      - [word_cards, map_cards, [tiles_gryffindor, tiles_slytherin, tiles_ravenclaw, tiles_hufflepuff, tiles_doors, tile_filch]]
+      - [[ability_cards, herbology_cards]]
+    turn: [ability_cards, herbology_cards]
+    rotate: false          # keep the card row across the box, as fit-tested
+  # Open well for the map stand, beside the bits box.
+  - id: stand
+    name: Podstawka mapy
+    compartments: [map_stand]
+  # Lidded box in whatever floor area is left: the unmeasured banners and all 45 tokens, loose.
   - id: bits
     name: Drobiazgi (z pokrywką)
     fill: true
     lid: sliding
-    compartments: [map_stand, ability_cards, herbology_cards]
