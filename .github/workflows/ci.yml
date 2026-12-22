@@ -11,7 +11,7 @@ jobs:
     env:
       OPENSCAD_VERSION: "2026.10.11"   # nightly; the last stable (2021.01) has no Manifold backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: astral-sh/setup-uv@v6
         with:
